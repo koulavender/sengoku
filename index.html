@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no">
+<title>戦国無双風 3D城攻めゲーム</title>
+<style>
+html,body{
+    margin:0;
+    overflow:hidden;
+    width:100%;
+    height:100%;
+    background:#000;
+    touch-action:none;
+    user-select:none;
+    -webkit-user-select:none;
+    -webkit-touch-callout:none;
+    font-family:sans-serif;
+}
+canvas{display:block}
+
+#msg{
+    position:absolute;
+    top:16px;
+    left:50%;
+    transform:translateX(-50%);
+    color:white;
+    background:rgba(0,0,0,.55);
+    padding:10px 18px;
+    border-radius:12px;
+    z-index:10;
+    font-size:18px;
+}
+
+#hp{
+    position:absolute;
+    top:70px;
+    left:20px;
+    width:220px;
+    height:20px;
+    border-radius:10px;
+    background:#333;
+    overflow:hidden;
+    z-index:10;
+}
+#hpbar{
+    width:100%;
+    height:100%;
+    background:#2ddf55;
+}
+
+#stickBase{
+    position:absolute;
+    left:20px;
+    bottom:20px;
+    width:120px;
+    height:120px;
+    border-radius:50%;
+    background:rgba(255,255,255,.12);
+    border:2px solid rgba(255,255,255,.3);
+    z-index:10;
+}
+#stick{
+    position:absolute;
+    width:50px;
+    height:50px;
+    left:35px;
+    top:35px;
+    border-radius:50%;
+    background:rgba(255,255,255,.45);
+}
+
+.btn{
+    position:absolute;
+    width:78px;
+    height:78px;
+    border:none;
+    border-radius:50%;
+    background:rgba(255,255,255,.15);
+    color:white;
+    font-size:14px;
+    z-index:10;
+    backdrop-filter:blur(5px);
+}
+#attackBtn{right:18px;bottom:22px;}
+#skillBtn{right:110px;bottom:100px;}
+#dashBtn{right:20px;bottom:120px;}
+#horseBtn{right:200px;bottom:50px;}
+</style>
+</head>
+<body>
+
+<div id="msg">三の丸へ進め！</div>
+
+<div id="hp"><div id="hpbar"></div></div>
+
+<div id="stickBase"><div id="stick"></div></div>
+
+<button class="btn" id="attackBtn">攻撃</button>
+<button class="btn" id="skillBtn">必殺</button>
+<button class="btn" id="dashBtn">突撃</button>
+<button class="btn" id="horseBtn">馬</button>
+
+<script type="module">
+import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.161/build/three.module.js";
+
+document.addEventListener("gesturestart",e=>e.preventDefault());
+document.addEventListener("gesturechange",e=>e.preventDefault());
+document.addEventListener("contextmenu",e=>e.preventDefault());
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x89b9ff);
+scene.fog = new THREE.Fog(0x89b9ff,40,160);
+
+const camera = new THREE.PerspectiveCamera(70,innerWidth/innerHeight,0.1,500);
+camera.position.set(0,10,18);
+
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+
+const light = new THREE.DirectionalLight(0xffffff,1.4);
+light.position.set(20,40,20);
+light.castShadow = true;
+scene.add(light);
+scene.add(new THREE.AmbientLight(0x99aacc,1));
+
+const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(300,300),
+    new THREE.MeshStandardMaterial({color:0x4b7d39})
+);
+ground.rotation.x = -Math.PI/2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+function wall(x,z,w,h){
+    const m = new THREE.Mesh(
+        new THREE.BoxGeometry(w,8,h),
+        new THREE.MeshStandardMaterial({color:0x7c7c7c})
+    );
+    m.position.set(x,4,z);
+    m.castShadow = true;
+    scene.add(m);
+    return m;
+}
+
+// 三の丸
+wall(0,-20,36,1);
+wall(-18,-30,1,22);
+wall(18,-30,1,22);
+
+// 二の丸
+wall(0,-50,30,1);
+wall(-15,-60,1,20);
+wall(15,-60,1,20);
+
+// 本丸
+wall(0,-82,24,1);
+wall(-12,-92,1,20);
+wall(12,-92,1,20);
+
+// 裏道
+const secretRoad = new THREE.Mesh(
+    new THREE.BoxGeometry(6,0.5,20),
+    new THREE.MeshStandardMaterial({color:0x555555})
+);
+secretRoad.position.set(-23,0.25,-58);
+scene.add(secretRoad);
+
+const gate = new THREE.Mesh(
+    new THREE.BoxGeometry(8,7,2),
+    new THREE.MeshStandardMaterial({color:0x5c3215})
+);
+gate.position.set(0,3.5,-20);
+scene.add(gate);
+gate.hp = 300;
+
+function createCharacter(color){
+    const g = new THREE.Group();
+
+    const body = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.7,1.5,4,8),
+        new THREE.MeshStandardMaterial({color})
+    );
+    body.position.y = 2;
+
+    const head = new THREE.Mesh(
+        new THREE.SphereGeometry(0.45),
+        new THREE.MeshStandardMaterial({color:0xffd1b0})
+    );
+    head.position.y = 3.4;
+
+    const helmet = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.5,0.6,0.4,8),
+        new THREE.MeshStandardMaterial({color:0x222222})
+    );
+    helmet.position.y = 3.8;
+
+    const sword = new THREE.Mesh(
+        new THREE.BoxGeometry(0.1,1.2,0.1),
+        new THREE.MeshStandardMaterial({color:0xe5e5e5})
+    );
+    sword.position.set(0.8,2,0);
+
+    g.add(body,head,helmet,sword);
+    g.userData.hp = 100;
+    g.castShadow = true;
+    scene.add(g);
+    return g;
+}
+
+const player = createCharacter(0x2244ff);
+player.position.set(0,0,18);
+
+let playerHP = 100;
+let riding = false;
+let moveSpeed = 0.14;
+
+const enemies = [];
+const bullets = [];
+
+function createEnemy(type,x,z){
+    const c = createCharacter(
+        type==="boss" ? 0x550000 :
+        type==="gunner" ? 0x444444 :
+        0xaa2222
+    );
+
+    c.position.set(x,0,z);
+    c.userData.type = type;
+
+    if(type==="boss"){
+        c.scale.setScalar(1.8);
+        c.userData.hp = 600;
+        c.userData.phase = 1;
+    }else if(type==="gunner"){
+        c.userData.hp = 80;
+        c.userData.cool = 0;
+    }else{
+        c.userData.hp = 100;
+    }
+
+    enemies.push(c);
+}
+
+// 三の丸
+for(let i=0;i<15;i++){
+    createEnemy("soldier",Math.random()*20-10,-10-Math.random()*20);
+}
+
+// 二の丸鉄砲隊
+for(let i=0;i<8;i++){
+    createEnemy("gunner",Math.random()*16-8,-45-Math.random()*10);
+}
+
+// 本丸ボス
+createEnemy("boss",0,-95);
+
+function attack(){
+    enemies.forEach(e=>{
+        if(!e.visible) return;
+        if(player.position.distanceTo(e.position)<5){
+            e.userData.hp -= 50;
+
+            // 吹き飛び
+            const dir = new THREE.Vector3().subVectors(e.position,player.position).normalize();
+            e.position.addScaledVector(dir,2);
+
+            if(e.userData.hp<=0){
+                e.visible = false;
+            }
+        }
+    });
+
+    if(gate.visible && player.position.distanceTo(gate.position)<8){
+        gate.hp -= 40;
+        gate.scale.x = Math.max(0.1,gate.hp/300);
+
+        if(gate.hp<=0){
+            gate.visible = false;
+            document.getElementById("msg").textContent = "城門突破！二の丸へ！";
+        }
+    }
+}
+
+let skillReady = true;
+
+function skill(){
+    if(!skillReady) return;
+    skillReady = false;
+
+    document.getElementById("msg").textContent = "必殺技・天下双刃！";
+
+    const ring = new THREE.Mesh(
+        new THREE.RingGeometry(1,8,40),
+        new THREE.MeshBasicMaterial({color:0xffff00,side:THREE.DoubleSide})
+    );
+    ring.rotation.x = -Math.PI/2;
+    ring.position.copy(player.position);
+    ring.position.y = 0.1;
+    scene.add(ring);
+
+    enemies.forEach(e=>{
+        if(e.visible && player.position.distanceTo(e.position)<12){
+            e.userData.hp -= 200;
+            if(e.userData.hp<=0) e.visible = false;
+        }
+    });
+
+    setTimeout(()=>scene.remove(ring),350);
+    setTimeout(()=>skillReady=true,5000);
+}
+
+function dashSlash(){
+    player.position.z -= 5;
+
+    enemies.forEach(e=>{
+        if(e.visible && player.position.distanceTo(e.position)<7){
+            e.userData.hp -= 120;
+            const dir = new THREE.Vector3().subVectors(e.position,player.position).normalize();
+            e.position.addScaledVector(dir,4);
+
+            if(e.userData.hp<=0) e.visible = false;
+        }
+    });
+}
+
+function toggleHorse(){
+    riding = !riding;
+    moveSpeed = riding ? 0.24 : 0.14;
+    player.scale.setScalar(riding ? 1.25 : 1);
+
+    document.getElementById("msg").textContent =
+        riding ? "馬で突撃！" : "徒歩に戻った";
+}
+
+document.getElementById("attackBtn").onclick = attack;
+document.getElementById("skillBtn").onclick = skill;
+document.getElementById("dashBtn").onclick = dashSlash;
+document.getElementById("horseBtn").onclick = toggleHorse;
+
+const keys = {};
+window.addEventListener("keydown",e=>{
+    keys[e.key.toLowerCase()] = true;
+    if(e.key===" ") attack();
+    if(e.key.toLowerCase()==="q") skill();
+    if(e.key.toLowerCase()==="h") toggleHorse();
+    if(e.key==="Shift") dashSlash();
+});
+window.addEventListener("keyup",e=>keys[e.key.toLowerCase()] = false);
+
+// スマホスティック
+let mx=0,my=0;
+const base = document.getElementById("stickBase");
+const stick = document.getElementById("stick");
+
+base.addEventListener("touchmove",e=>{
+    e.preventDefault();
+    const t = e.touches[0];
+    const r = base.getBoundingClientRect();
+    let x = t.clientX-r.left-60;
+    let y = t.clientY-r.top-60;
+
+    const len = Math.min(40,Math.hypot(x,y));
+    const ang = Math.atan2(y,x);
+
+    x = Math.cos(ang)*len;
+    y = Math.sin(ang)*len;
+
+    stick.style.left = (35+x)+"px";
+    stick.style.top = (35+y)+"px";
+
+    mx = x/40;
+    my = y/40;
+},{passive:false});
+
+base.addEventListener("touchend",()=>{
+    mx=0; my=0;
+    stick.style.left="35px";
+    stick.style.top="35px";
+});
+
+function shoot(enemy){
+    const b = new THREE.Mesh(
+        new THREE.SphereGeometry(0.2),
+        new THREE.MeshBasicMaterial({color:0xffaa00})
+    );
+    b.position.copy(enemy.position);
+    b.userData.dir = new THREE.Vector3().subVectors(player.position,enemy.position).normalize();
+    scene.add(b);
+    bullets.push(b);
+}
+
+function updateEnemies(){
+    enemies.forEach(e=>{
+        if(!e.visible) return;
+
+        const d = player.position.distanceTo(e.position);
+
+        if(e.userData.type==="soldier"){
+            if(d>2){
+                const dir = new THREE.Vector3().subVectors(player.position,e.position).normalize();
+                e.position.addScaledVector(dir,0.04);
+            }
+        }
+
+        if(e.userData.type==="gunner"){
+            e.userData.cool--;
+
+            if(d>10){
+                const dir = new THREE.Vector3().subVectors(player.position,e.position).normalize();
+                e.position.addScaledVector(dir,0.02);
+            }
+
+            if(e.userData.cool<=0){
+                shoot(e);
+                e.userData.cool = 120;
+            }
+        }
+
+        if(e.userData.type==="boss"){
+            if(e.userData.hp<400 && e.userData.phase===1){
+                e.userData.phase = 2;
+                document.getElementById("msg").textContent = "ボスが馬に乗った！";
+            }
+
+            if(e.userData.hp<180 && e.userData.phase===2){
+                e.userData.phase = 3;
+                document.getElementById("msg").textContent = "ボスが火縄銃を構えた！";
+            }
+
+            const speed = e.userData.phase===1 ? 0.03 : 0.06;
+            const dir = new THREE.Vector3().subVectors(player.position,e.position).normalize();
+            e.position.addScaledVector(dir,speed);
+
+            if(e.userData.phase===3){
+                e.userData.cool ??= 0;
+                e.userData.cool--;
+
+                if(e.userData.cool<=0){
+                    shoot(e);
+                    e.userData.cool = 60;
+                }
+            }
+        }
+
+        if(d<1.5){
+            playerHP -= 0.08;
+        }
+    });
+}
+
+function updateBullets(){
+    bullets.forEach(b=>{
+        b.position.addScaledVector(b.userData.dir,0.45);
+
+        if(b.position.distanceTo(player.position)<1){
+            playerHP -= 10;
+            b.visible = false;
+            scene.remove(b);
+        }
+    });
+}
+
+function animate(){
+    requestAnimationFrame(animate);
+
+    if(keys["w"]) player.position.z -= moveSpeed;
+    if(keys["s"]) player.position.z += moveSpeed;
+    if(keys["a"]) player.position.x -= moveSpeed;
+    if(keys["d"]) player.position.x += moveSpeed;
+
+    player.position.x += mx*moveSpeed;
+    player.position.z += my*moveSpeed;
+
+    updateEnemies();
+    updateBullets();
+
+    document.getElementById("hpbar").style.width = Math.max(0,playerHP)+"%";
+
+    if(playerHP<=0){
+        document.getElementById("msg").textContent = "敗北...";
+    }
+
+    const alive = enemies.filter(e=>e.visible).length;
+    if(alive===1){
+        document.getElementById("msg").textContent = "本丸突入！ボスを倒せ！";
+    }
+    if(alive===0){
+        document.getElementById("msg").textContent = "勝利！城を完全制圧した！";
+    }
+
+    camera.position.x += (player.position.x-camera.position.x)*0.08;
+    camera.position.z += ((player.position.z+16)-camera.position.z)*0.08;
+    camera.lookAt(player.position.x,2.5,player.position.z);
+
+    renderer.render(scene,camera);
+}
+
+animate();
+
+window.addEventListener("resize",()=>{
+    camera.aspect = innerWidth/innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth,innerHeight);
+});
+</script>
+</body>
+</html>
